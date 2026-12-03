@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>White Background & Black Text Converter</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom print styles so clicking Print prints ONLY the processed crisp receipt/image */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #print-area, #print-area * {
+                visibility: visible;
+            }
+            #print-area {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: auto;
+                display: flex;
+                justify-content: center;
+                align-items: flex-start;
+                background: #FFFFFF !important;
+                margin: 0;
+                padding: 0;
+            }
+            #processed-canvas {
+                max-width: 100% !important;
+                max-height: 98vh !important;
+                width: auto !important;
+                height: auto !important;
+                box-shadow: none !important;
+                border: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+    <!-- Top Navigation Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-indigo-600 text-white p-2 rounded-xl shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">CleanPrint Receipt & Text Converter</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">Convert dark or colored backgrounds to pure white (#FFFFFF) with crisp black text</p>
+                </div>
+            </div>
+
+            <!-- Top Action Buttons (Visible when an image is loaded) -->
+            <div id="header-actions" class="hidden flex items-center space-x-2 sm:space-x-3">
+                <button id="btn-upload-new" type="button" class="px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer">
+                    Change Image
+                </button>
+                <button id="btn-print" type="button" class="px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl shadow-sm transition flex items-center space-x-1.5 cursor-pointer">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                    </svg>
+                    <span class="hidden sm:inline">Print</span>
+                </button>
+                <button id="btn-download" type="button" class="px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm transition flex items-center space-x-1.5 cursor-pointer">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    <span>Download PNG</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Notification Toast (Non-blocking replacement for alert) -->
+    <div id="toast-box" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
+        <div class="bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center space-x-2.5 text-sm font-medium">
+            <span id="toast-icon" class="text-emerald-400">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+                </svg>
+            </span>
+            <span id="toast-message">Image processed successfully!</span>
+        </div>
+    </div>
+
+    <!-- Main Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        
+        <!-- Hidden File Input -->
+        <input type="file" id="file-input" accept="image/*" class="hidden">
+
+        <!-- Step 1: Upload / Drag-and-Drop Zone -->
+        <div id="upload-zone" class="max-w-2xl mx-auto my-8 sm:my-16">
+            <div id="drop-area" class="bg-white border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-3xl p-8 sm:p-14 text-center transition-all duration-200 shadow-sm cursor-pointer group">
+                <div class="w-16 h-16 bg-indigo-50 group-hover:bg-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-5 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                </div>
+                <h2 class="text-xl sm:text-2xl font-bold text-slate-900 mb-2">Upload Screenshot or Receipt</h2>
+                <p class="text-sm sm:text-base text-slate-500 mb-6 max-w-md mx-auto">
+                    Drag & drop any dark-mode payment receipt, colored background document, or screenshot here, or click to browse.
+                </p>
+                <button type="button" class="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-sm transition inline-flex items-center space-x-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                    </svg>
+                    <span>Select Image File</span>
+                </button>
+                <p class="text-xs text-slate-400 mt-5">Supports PNG, JPG, WEBP • 100% private client-side processing (never leaves your device)</p>
+            </div>
+        </div>
+
+        <!-- Step 2: Workspace (Controls + Image Comparison) -->
+        <div id="workspace" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            
+            <!-- Left Sidebar: Controls -->
+            <aside class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-6">
+                
+                <!-- Detected Background Badge -->
+                <div class="flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-200/80">
+                    <span class="text-xs font-medium text-slate-500">Detected Background:</span>
+                    <span id="detected-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-slate-800 text-white">
+                        Dark Mode
+                    </span>
+                </div>
+
+                <!-- Conversion Mode Selector -->
+                <div>
+                    <label for="mode-select" class="block text-sm font-semibold text-slate-800 mb-2">Conversion Mode</label>
+                    <select id="mode-select" class="w-full bg-slate-50 border border-slate-300 text-slate-900 text-sm rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 block p-2.5 font-medium cursor-pointer">
+                        <option value="auto">Auto-Detect Dark/Light Mode (Recommended)</option>
+                        <option value="force-invert">Force Invert Dark Background to White</option>
+                        <option value="threshold">Threshold / High-Contrast Black &amp; White</option>
+                        <option value="grayscale">Grayscale Clean Mode (Light Backgrounds)</option>
+                    </select>
+                    <p id="mode-hint" class="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                        Automatically detects dark or colored backgrounds and cleanly maps them to #FFFFFF while sharpening text to #000000.
+                    </p>
+                </div>
+
+                <hr class="border-slate-100">
+
+                <!-- Fine-Tuning Sliders -->
+                <div class="space-y-5">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-semibold text-slate-800">Fine-Tune Readability</h3>
+                        <button id="btn-reset" type="button" class="text-xs font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer">
+                            Reset Defaults
+                        </button>
+                    </div>
+
+                    <!-- Background White Threshold Slider -->
+                    <div>
+                        <div class="flex justify-between items-center mb-1.5">
+                            <label for="slider-threshold" class="text-xs font-medium text-slate-700">Background White Cutoff</label>
+                            <span id="val-threshold" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">195</span>
+                        </div>
+                        <input id="slider-threshold" type="range" min="80" max="255" value="195" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                        <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+                            <span>More Pure White</span>
+                            <span>Keep Subtle Shades</span>
+                        </div>
+                    </div>
+
+                    <!-- Text Blackness / Contrast Slider -->
+                    <div>
+                        <div class="flex justify-between items-center mb-1.5">
+                            <label for="slider-contrast" class="text-xs font-medium text-slate-700">Text Crispness &amp; Contrast</label>
+                            <span id="val-contrast" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">+45</span>
+                        </div>
+                        <input id="slider-contrast" type="range" min="-50" max="150" value="45" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                        <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+                            <span>Softer</span>
+                            <span>Ultra-Black Text</span>
+                        </div>
+                    </div>
+
+                    <!-- Brightness Slider -->
+                    <div>
+                        <div class="flex justify-between items-center mb-1.5">
+                            <label for="slider-brightness" class="text-xs font-medium text-slate-700">Brightness Lift</label>
+                            <span id="val-brightness" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">+15</span>
+                        </div>
+                        <input id="slider-brightness" type="range" min="-100" max="100" value="15" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                        <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+                            <span>Darker</span>
+                            <span>Brighter</span>
+                        </div>
+                    </div>
+
+                    <!-- Toggle: Pure Black Text & White BG Enforcement -->
+                    <div class="pt-1">
+                        <label class="flex items-center space-x-3 cursor-pointer select-none">
+                            <input id="chk-pure-bw" type="checkbox" checked class="w-4 h-4 text-indigo-600 bg-slate-100 border-slate-300 rounded focus:ring-indigo-500">
+                            <span class="text-xs font-medium text-slate-700">Snap dark text directly to pure black (#000000)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Mobile Quick Action Buttons -->
+                <div class="pt-2 grid grid-cols-2 gap-3 sm:hidden">
+                    <button id="btn-print-mobile" type="button" class="w-full py-2.5 px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center justify-center space-x-1.5">
+                        <span>Print</span>
+                    </button>
+                    <button id="btn-download-mobile" type="button" class="w-full py-2.5 px-3 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl flex items-center justify-center space-x-1.5">
+                        <span>Download PNG</span>
+                    </button>
+                </div>
+            </aside>
+
+            <!-- Right Area: Image Preview & Comparison -->
+            <section class="lg:col-span-8 space-y-4">
+                
+                <!-- View Mode Toggle Bar -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                    <div class="inline-flex rounded-xl bg-slate-100 p-1" role="group">
+                        <button id="view-side-by-side" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition cursor-pointer">
+                            Side-by-Side
+                        </button>
+                        <button id="view-processed-only" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer">
+                            Processed Result
+                        </button>
+                        <button id="view-hold-compare" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer select-none">
+                            Hold to View Original
+                        </button>
+                    </div>
+
+                    <div id="image-dimensions" class="text-xs text-slate-400 px-2 font-mono">
+                        0 × 0 px
+                    </div>
+                </div>
+
+                <!-- Comparison Container -->
+                <div id="comparison-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    
+                    <!-- Original Image Card -->
+                    <div id="card-original" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+                        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Original Image</span>
+                            <span class="text-[11px] text-slate-400">Before</span>
+                        </div>
+                        <div class="p-4 flex-1 flex items-center justify-center bg-slate-100/70 min-h-[300px]">
+                            <canvas id="original-canvas" class="max-w-full max-h-[68vh] h-auto w-auto rounded-lg shadow-sm border border-slate-200/60"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Processed Image Card -->
+                    <div id="card-processed" class="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden flex flex-col">
+                        <div class="px-4 py-2.5 bg-indigo-50/60 border-b border-indigo-100 flex items-center justify-between">
+                            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-700">Pure White &amp; Black Text</span>
+                            <span class="text-[11px] font-medium text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">Print Ready (#FFFFFF)</span>
+                        </div>
+                        <div id="print-area" class="p-4 flex-1 flex items-center justify-center bg-slate-100/70 min-h-[300px]">
+                            <canvas id="processed-canvas" class="max-w-full max-h-[68vh] h-auto w-auto rounded-lg shadow-md border border-slate-200 bg-white"></canvas>
+                        </div>
+                    </div>
+
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script>
+        /**
+         * CleanPrint Receipt & Text Converter
+         * Client-side image pixel processor that detects dark/colored backgrounds
+         * and converts them to pure #FFFFFF white while mapping text to crisp #000000 black.
+         */
+
+        // DOM Elements
+        const fileInput = document.getElementById('file-input');
+        const uploadZone = document.getElementById('upload-zone');
+        const dropArea = document.getElementById('drop-area');
+        const workspace = document.getElementById('workspace');
+        const headerActions = document.getElementById('header-actions');
+
+        const originalCanvas = document.getElementById('original-canvas');
+        const processedCanvas = document.getElementById('processed-canvas');
+        const origCtx = originalCanvas.getContext('2d', { willReadFrequently: true });
+        const procCtx = processedCanvas.getContext('2d', { willReadFrequently: true });
+
+        // Controls
+        const modeSelect = document.getElementById('mode-select');
+        const modeHint = document.getElementById('mode-hint');
+        const detectedBadge = document.getElementById('detected-badge');
+
+        const sliderThreshold = document.getElementById('slider-threshold');
+        const sliderContrast = document.getElementById('slider-contrast');
+        const sliderBrightness = document.getElementById('slider-brightness');
+        const chkPureBW = document.getElementById('chk-pure-bw');
+
+        const valThreshold = document.getElementById('val-threshold');
+        const valContrast = document.getElementById('val-contrast');
+        const valBrightness = document.getElementById('val-brightness');
+
+        // Buttons
+        const btnUploadNew = document.getElementById('btn-upload-new');
+        const btnReset = document.getElementById('btn-reset');
+        const btnDownload = document.getElementById('btn-download');
+        const btnPrint = document.getElementById('btn-print');
+        const btnDownloadMobile = document.getElementById('btn-download-mobile');
+        const btnPrintMobile = document.getElementById('btn-print-mobile');
+
+        // View Toggles
+        const viewSideBySide = document.getElementById('view-side-by-side');
+        const viewProcessedOnly = document.getElementById('view-processed-only');
+        const viewHoldCompare = document.getElementById('view-hold-compare');
+        const comparisonGrid = document.getElementById('comparison-grid');
+        const cardOriginal = document.getElementById('card-original');
+        const cardProcessed = document.getElementById('card-processed');
+        const imageDimensions = document.getElementById('image-dimensions');
+
+        // State
+        let sourceImage = null;
+        let originalImageData = null;
+        let isDetectedDark = true;
+        let originalFileName = 'document';
+
+        // Toast Notification Helper
+        let toastTimeout = null;
+        function showToast(message) {
+            const toastBox = document.getElementById('toast-box');
+            const toastMsg = document.getElementById('toast-message');
+            toastMsg.textContent = message;
+            toastBox.classList.remove('translate-y-20', 'opacity-0');
+            
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toastBox.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        // File Upload & Drag-and-Drop Handlers
+        dropArea.addEventListener('click', () => fileInput.click());
+        btnUploadNew.addEventListener('click', () => fileInput.click());
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                handleImageFile(e.target.files[0]);
+            }
+        });
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropArea.addEventListener(eventName, () => {
+                dropArea.classList.add('border-indigo-500', 'bg-indigo-50/40');
+            });
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, () => {
+                dropArea.classList.remove('border-indigo-500', 'bg-indigo-50/40');
+            });
+        });
+
+        dropArea.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            if (dt.files && dt.files[0]) {
+                handleImageFile(dt.files[0]);
+            }
+        });
+
+        // Also allow pasting an image directly from clipboard (Ctrl+V)
+        window.addEventListener('paste', (e) => {
+            if (e.clipboardData && e.clipboardData.files.length > 0) {
+                const file = e.clipboardData.files[0];
+                if (file.type.startsWith('image/')) {
+                    handleImageFile(file);
+                }
+            }
+        });
+
+        /**
+         * Loads the selected image file onto the canvas and triggers initial analysis
+         */
+        function handleImageFile(file) {
+            if (!file.type.startsWith('image/')) {
+                showToast('Please select a valid image file (PNG, JPG, WEBP).');
+                return;
+            }
+
+            originalFileName = file.name.replace(/\.[^/.]+$/, '') || 'cleaned_receipt';
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    sourceImage = img;
+                    initCanvases(img);
+                    analyzeBackgroundPolarity();
+                    applyDefaultPresetsForMode();
+                    processImage();
+
+                    // Switch UI from upload zone to workspace
+                    uploadZone.classList.add('hidden');
+                    workspace.classList.remove('hidden');
+                    headerActions.classList.remove('hidden');
+                    showToast('Image loaded and converted to pure white background!');
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        /**
+         * Initializes both original and processed canvases at full native image resolution
+         */
+        function initCanvases(img) {
+            const w = img.naturalWidth || img.width;
+            const h = img.naturalHeight || img.height;
+
+            originalCanvas.width = w;
+            originalCanvas.height = h;
+            processedCanvas.width = w;
+            processedCanvas.height = h;
+
+            origCtx.drawImage(img, 0, 0, w, h);
+            originalImageData = origCtx.getImageData(0, 0, w, h);
+
+            imageDimensions.textContent = `${w} × ${h} px`;
+        }
+
+        /**
+         * Analyzes border & overall pixel luminance to determine if the background is dark or light/colored
+         */
+        function analyzeBackgroundPolarity() {
+            if (!originalImageData) return;
+            const data = originalImageData.data;
+            const w = originalImageData.width;
+            const h = originalImageData.height;
+
+            let totalLum = 0;
+            let sampleCount = 0;
+
+            // Sample pixels across the image with extra weight on outer margins (background)
+            const step = Math.max(1, Math.floor((w * h) / 25000));
+            for (let i = 0; i < data.length; i += 4 * step) {
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                // Perceptual luminance
+                const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                totalLum += lum;
+                sampleCount++;
+            }
+
+            const avgLuminance = totalLum / Math.max(1, sampleCount);
+            isDetectedDark = avgLuminance < 128;
+
+            if (isDetectedDark) {
+                detectedBadge.textContent = 'Dark Background';
+                detectedBadge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-slate-800 text-white';
+            } else {
+                detectedBadge.textContent = 'Light / Colored BG';
+                detectedBadge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-amber-100 text-amber-900';
+            }
+        }
+
+        /**
+         * Sets optimal slider defaults based on selected conversion mode
+         */
+        function applyDefaultPresetsForMode() {
+            const mode = modeSelect.value;
+
+            if (mode === 'auto') {
+                modeHint.textContent = 'Automatically detects dark or colored backgrounds and cleanly maps them to #FFFFFF while sharpening text to #000000.';
+                sliderThreshold.value = isDetectedDark ? 195 : 210;
+                sliderContrast.value = 45;
+                sliderBrightness.value = 15;
+                chkPureBW.checked = true;
+            } else if (mode === 'force-invert') {
+                modeHint.textContent = 'Forces dark/black backgrounds to invert into pure white (#FFFFFF) and light text into deep black (#000000).';
+                sliderThreshold.value = 195;
+                sliderContrast.value = 50;
+                sliderBrightness.value = 15;
+                chkPureBW.checked = true;
+            } else if (mode === 'threshold') {
+                modeHint.textContent = 'Strict 1-bit high-contrast document scan mode: every pixel becomes either pure #FFFFFF or pure #000000.';
+                sliderThreshold.value = 165;
+                sliderContrast.value = 80;
+                sliderBrightness.value = 10;
+                chkPureBW.checked = true;
+            } else if (mode === 'grayscale') {
+                modeHint.textContent = 'Cleans colored or off-white backgrounds (like yellow/gray receipts) to pure white while preserving smooth grayscale text.';
+                sliderThreshold.value = 200;
+                sliderContrast.value = 40;
+                sliderBrightness.value = 20;
+                chkPureBW.checked = false;
+            }
+
+            updateSliderLabels();
+        }
+
+        function updateSliderLabels() {
+            valThreshold.textContent = sliderThreshold.value;
+            const c = parseInt(sliderContrast.value, 10);
+            valContrast.textContent = c > 0 ? `+${c}` : `${c}`;
+            const b = parseInt(sliderBrightness.value, 10);
+            valBrightness.textContent = b > 0 ? `+${b}` : `${b}`;
+        }
+
+        /**
+         * Core Pixel Processing Algorithm
+         * Converts dark or colored backgrounds to #FFFFFF and text to #000000
+         */
+        function processImage() {
+            if (!originalImageData) return;
+
+            const w = originalImageData.width;
+            const h = originalImageData.height;
+            const src = originalImageData.data;
+            const output = procCtx.createImageData(w, h);
+            const dst = output.data;
+
+            const mode = modeSelect.value;
+            const whiteThreshold = parseInt(sliderThreshold.value, 10);
+            const contrastVal = parseInt(sliderContrast.value, 10);
+            const brightnessVal = parseInt(sliderBrightness.value, 10);
+            const snapPureBlack = chkPureBW.checked;
+
+            // Determine whether we should invert luminance
+            const shouldInvert = (mode === 'force-invert') || (mode === 'auto' && isDetectedDark);
+
+            // Contrast factor formula
+            const contrastFactor = (259 * (contrastVal + 255)) / (255 * (259 - contrastVal));
+
+            // Black cutoff threshold when pure black text snapping is enabled
+            const blackCutoff = Math.min(whiteThreshold - 15, 115);
+
+            for (let i = 0; i < src.length; i += 4) {
+                const r = src[i];
+                const g = src[i + 1];
+                const b = src[i + 2];
+                const a = src[i + 3];
+
+                // Step 1: Convert RGB to perceptual grayscale luminance (0..255)
+                let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+                // Step 2: If dark mode or force invert, invert luminance so dark BG becomes light
+                if (shouldInvert) {
+                    lum = 255 - lum;
+                }
+
+                // Step 3: Apply brightness lift
+                lum = lum + brightnessVal;
+
+                // Step 4: Apply contrast around midpoint (128)
+                lum = contrastFactor * (lum - 128) + 128;
+
+                // Clamp 0..255
+                lum = lum < 0 ? 0 : (lum > 255 ? 255 : lum);
+
+                // Step 5: Map background to Pure White (#FFFFFF) and Text to Crisp Black (#000000)
+                let finalVal;
+                if (mode === 'threshold') {
+                    // Strict binary threshold
+                    finalVal = lum >= whiteThreshold ? 255 : 0;
+                } else {
+                    if (lum >= whiteThreshold) {
+                        // Force any background shade above threshold to pure #FFFFFF
+                        finalVal = 255;
+                    } else if (snapPureBlack && lum <= blackCutoff) {
+                        // Force dark text pixels to pure #000000 for maximum readability
+                        finalVal = 0;
+                    } else {
+                        // Smooth anti-aliased transition for crisp font edges
+                        // Stretch remaining range [blackCutoff .. whiteThreshold] across [0 .. 255]
+                        const lowBound = snapPureBlack ? blackCutoff : 0;
+                        const span = Math.max(1, whiteThreshold - lowBound);
+                        finalVal = Math.round(((lum - lowBound) / span) * 255);
+                        finalVal = finalVal < 0 ? 0 : (finalVal > 255 ? 255 : finalVal);
+                    }
+                }
+
+                // Handle transparent pixels by compositing onto pure white
+                if (a < 255) {
+                    const alphaNorm = a / 255;
+                    finalVal = Math.round(finalVal * alphaNorm + 255 * (1 - alphaNorm));
+                }
+
+                dst[i] = finalVal;     // R
+                dst[i + 1] = finalVal; // G
+                dst[i + 2] = finalVal; // B
+                dst[i + 3] = 255;      // Opaque alpha
+            }
+
+            procCtx.putImageData(output, 0, 0);
+        }
+
+        // Event Listeners for Controls
+        modeSelect.addEventListener('change', () => {
+            applyDefaultPresetsForMode();
+            processImage();
+        });
+
+        [sliderThreshold, sliderContrast, sliderBrightness].forEach(slider => {
+            slider.addEventListener('input', () => {
+                updateSliderLabels();
+                processImage();
+            });
+        });
+
+        chkPureBW.addEventListener('change', () => {
+            processImage();
+        });
+
+        btnReset.addEventListener('click', () => {
+            applyDefaultPresetsForMode();
+            processImage();
+            showToast('Settings reset to optimal defaults.');
+        });
+
+        // View Comparison Mode Toggles
+        function setActiveViewButton(activeBtn) {
+            [viewSideBySide, viewProcessedOnly, viewHoldCompare].forEach(btn => {
+                btn.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer select-none';
+            });
+            activeBtn.className = 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition cursor-pointer select-none';
+        }
+
+        viewSideBySide.addEventListener('click', () => {
+            setActiveViewButton(viewSideBySide);
+            comparisonGrid.className = 'grid grid-cols-1 md:grid-cols-2 gap-4';
+            cardOriginal.classList.remove('hidden');
+            cardProcessed.classList.remove('hidden');
+        });
+
+        viewProcessedOnly.addEventListener('click', () => {
+            setActiveViewButton(viewProcessedOnly);
+            comparisonGrid.className = 'grid grid-cols-1 gap-4';
+            cardOriginal.classList.add('hidden');
+            cardProcessed.classList.remove('hidden');
+        });
+
+        // Hold to View Original (Mouse & Touch)
+        const showOriginalTemporarily = () => {
+            setActiveViewButton(viewHoldCompare);
+            comparisonGrid.className = 'grid grid-cols-1 gap-4';
+            cardProcessed.classList.add('hidden');
+            cardOriginal.classList.remove('hidden');
+        };
+
+        const restoreProcessedView = () => {
+            setActiveViewButton(viewProcessedOnly);
+            comparisonGrid.className = 'grid grid-cols-1 gap-4';
+            cardOriginal.classList.add('hidden');
+            cardProcessed.classList.remove('hidden');
+        };
+
+        viewHoldCompare.addEventListener('mousedown', showOriginalTemporarily);
+        viewHoldCompare.addEventListener('mouseup', restoreProcessedView);
+        viewHoldCompare.addEventListener('mouseleave', () => {
+            if (!cardOriginal.classList.contains('hidden') && cardProcessed.classList.contains('hidden')) {
+                restoreProcessedView();
+            }
+        });
+        viewHoldCompare.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            showOriginalTemporarily();
+        });
+        viewHoldCompare.addEventListener('touchend', restoreProcessedView);
+
+        // Download PNG Functionality
+        function downloadProcessedPNG() {
+            if (!sourceImage) return;
+            try {
+                const link = document.createElement('a');
+                link.download = `${originalFileName}_white_bg.png`;
+                link.href = processedCanvas.toDataURL('image/png');
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                showToast('Downloaded crisp PNG with pure white background!');
+            } catch (err) {
+                console.error(err);
+                showToast('Unable to download image.');
+            }
+        }
+
+        btnDownload.addEventListener('click', downloadProcessedPNG);
+        btnDownloadMobile.addEventListener('click', downloadProcessedPNG);
+
+        // Print Functionality
+        function printProcessedImage() {
+            if (!sourceImage) return;
+            // Ensure processed card is visible before printing
+            const wasHidden = cardProcessed.classList.contains('hidden');
+            if (wasHidden) cardProcessed.classList.remove('hidden');
+            window.print();
+            if (wasHidden) cardProcessed.classList.add('hidden');
+        }
+
+        btnPrint.addEventListener('click', printProcessedImage);
+        btnPrintMobile.addEventListener('click', printProcessedImage);
+    </script>
+</body>
+</html>
