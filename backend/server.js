@@ -2495,6 +2495,152 @@ const transporter = nodemailer.createTransport({
 // In-memory store for active OTPs (Use Redis or MongoDB if you scale to multiple servers)
 const otpStore = new Map();
 
+// Developer login credentials and OTPs stay in the backend process. Configure
+// DEV_LOGIN_USERNAME, DEV_LOGIN_PASSWORD, and either DEV_LOGIN_TOTP_SECRET or
+// DEVELOPER_EMAIL in the server environment.
+const developerLoginChallenges = new Map();
+const developerLoginRate = new Map();
+const developerLoginResendRate = new Map();
+const developerLoginFailures = new Map();
+
+function developerLoginIp(req) {
+    return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function safeStringEqual(left, right) {
+    const a = Buffer.from(String(left || ''));
+    const b = Buffer.from(String(right || ''));
+    return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+app.post('/api/auth/developer/identify', (req, res) => {
+    const configuredUsername = process.env.DEV_LOGIN_USERNAME;
+    if (!configuredUsername) return res.json({ isDeveloper: false });
+    const username = String(req.body?.username || '').trim();
+    res.json({ isDeveloper: safeStringEqual(username, configuredUsername) });
+});
+
+async function sendDeveloperLoginOtp(challengeId, challenge, req) {
+    const developerEmail = String(process.env.DEVELOPER_EMAIL || '').trim();
+    if (!developerEmail || !process.env.EMAIL_USER || !process.env.EMAIL_APP_PASSWORD) {
+        return { success: false, status: 503, message: 'Developer email verification is not configured on the server.' };
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const clientIp = developerLoginIp(req);
+    try {
+        await transporter.sendMail({
+            from: `"Security Alert" <${process.env.EMAIL_USER}>`,
+            to: developerEmail,
+            subject: 'Developer Login Verification',
+            text: `Your developer login code is ${otp}. It expires in 10 minutes.\n\nRequest IP: ${clientIp}`
+        });
+        challenge.method = 'email';
+        challenge.otp = otp;
+        challenge.expires = Date.now() + 10 * 60 * 1000;
+        challenge.attempts = 0;
+        developerLoginChallenges.set(challengeId, challenge);
+        return { success: true, challengeId, method: 'email', targetEmail: 'Developer Email', expiresIn: 600 };
+    } catch (error) {
+        console.error('[Developer Login] Failed to send verification email:', error.message);
+        return { success: false, status: 503, message: 'Could not send developer verification email.' };
+    }
+}
+
+app.post('/api/auth/developer/request', async (req, res) => {
+    const configuredUsername = process.env.DEV_LOGIN_USERNAME;
+    const configuredPassword = process.env.DEV_LOGIN_PASSWORD;
+    if (!configuredUsername || !configuredPassword) {
+        return res.status(503).json({ success: false, message: 'Developer login is not configured on the server.' });
+    }
+
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+    const ip = developerLoginIp(req);
+    let failures = developerLoginFailures.get(ip);
+    if (!failures || Date.now() >= failures.resetAt) {
+        failures = { count: 0, resetAt: Date.now() + 15 * 60 * 1000 };
+    }
+    if (failures.count >= 5) {
+        developerLoginFailures.set(ip, failures);
+        return res.status(429).json({ success: false, message: 'Too many sign-in attempts. Try again in 15 minutes.' });
+    }
+    if (username.length > 200 || password.length > 1024) {
+        failures.count += 1;
+        developerLoginFailures.set(ip, failures);
+        return res.status(401).json({ success: false, message: 'Invalid username or password.' });
+    }
+    if (!safeStringEqual(username, configuredUsername) || !safeStringEqual(password, configuredPassword)) {
+        failures.count += 1;
+        developerLoginFailures.set(ip, failures);
+        return res.status(401).json({ success: false, message: 'Invalid username or password.' });
+    }
+    developerLoginFailures.delete(ip);
+
+    const previousRequest = developerLoginRate.get(ip) || 0;
+    if (Date.now() - previousRequest < 60 * 1000) {
+        return res.status(429).json({ success: false, message: 'Please wait one minute before requesting another developer code.' });
+    }
+    developerLoginRate.set(ip, Date.now());
+    developerLoginResendRate.set(ip, Date.now());
+
+    const challengeId = crypto.randomBytes(24).toString('hex');
+    const totpSecret = String(process.env.DEV_LOGIN_TOTP_SECRET || '').trim();
+    if (totpSecret) {
+        developerLoginChallenges.set(challengeId, {
+            ip, method: 'totp', expires: Date.now() + 10 * 60 * 1000, attempts: 0
+        });
+        return res.json({ success: true, challengeId, method: 'totp', expiresIn: 600 });
+    }
+
+    const result = await sendDeveloperLoginOtp(challengeId, { ip }, req);
+    return res.status(result.success ? 200 : (result.status || 503)).json(result);
+});
+
+app.post('/api/auth/developer/resend', async (req, res) => {
+    const challengeId = String(req.body?.challengeId || '');
+    const challenge = developerLoginChallenges.get(challengeId);
+    const ip = developerLoginIp(req);
+    if (!challenge || challenge.method !== 'email' || challenge.ip !== ip || Date.now() > challenge.expires) {
+        developerLoginChallenges.delete(challengeId);
+        return res.status(400).json({ success: false, message: 'Developer verification request is invalid or expired.' });
+    }
+    const previousRequest = developerLoginResendRate.get(ip) || 0;
+    if (Date.now() - previousRequest < 60 * 1000) {
+        return res.status(429).json({ success: false, message: 'Please wait before requesting another developer code.' });
+    }
+    developerLoginResendRate.set(ip, Date.now());
+    const result = await sendDeveloperLoginOtp(challengeId, challenge, req);
+    return res.status(result.success ? 200 : (result.status || 503)).json(result);
+});
+
+app.post('/api/auth/developer/verify', (req, res) => {
+    const challengeId = String(req.body?.challengeId || '');
+    const otp = String(req.body?.otp || '');
+    if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(otp)) {
+        return res.status(400).json({ success: false, message: 'Invalid verification code.' });
+    }
+    const challenge = developerLoginChallenges.get(challengeId);
+    const ip = developerLoginIp(req);
+    if (!challenge || challenge.ip !== ip || Date.now() > challenge.expires) {
+        developerLoginChallenges.delete(challengeId);
+        return res.status(400).json({ success: false, message: 'Developer verification request is invalid or expired.' });
+    }
+
+    challenge.attempts += 1;
+    const valid = challenge.method === 'totp'
+        ? verifyTotp(process.env.DEV_LOGIN_TOTP_SECRET, otp)
+        : safeStringEqual(challenge.otp, otp);
+    if (!valid) {
+        if (challenge.attempts >= 5) developerLoginChallenges.delete(challengeId);
+        else developerLoginChallenges.set(challengeId, challenge);
+        return res.status(400).json({ success: false, message: challenge.attempts >= 5 ? 'Too many incorrect codes. Start again.' : 'Invalid verification code.' });
+    }
+
+    developerLoginChallenges.delete(challengeId);
+    res.json({ success: true, message: 'Developer verification successful.' });
+});
+
 app.post('/api/request-otp', async (req, res) => {
     const { action, email } = req.body;
     const clientIp = req.ip || req.socket.remoteAddress;
