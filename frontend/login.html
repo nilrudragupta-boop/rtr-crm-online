@@ -980,6 +980,8 @@
         let currentOtpAction = null;
         let currentOtpCallback = null;
         let currentOtpEmail = null;
+        let currentDeveloperChallengeId = null;
+        let currentDeveloperAuthMethod = null;
 
         async function syncRemoteLicense() {
             const currentUser = localStorage.getItem("currentUser") || "Admin";
@@ -1453,23 +1455,63 @@
             const today = new Date();
             today.setHours(0, 0, 0, 0);
 
-            // Developer backdoor credentials
-            const DEV_USER = "RTR-7908040851";
-            const DEV_PASS = "NANCY@20129830428736";
+            // Developer credentials and second-factor checks are handled by the backend.
+            let identifiedDeveloperAccount = false;
+            try {
+                const identifyResponse = await fetch(`${API_BASE_URL}/auth/developer/identify`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: user })
+                });
+                const identification = await identifyResponse.json();
+                if (identification.isDeveloper) {
+                    identifiedDeveloperAccount = true;
+                    setSpinning();
+                    const response = await fetch(`${API_BASE_URL}/auth/developer/request`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: user, password: pass })
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success || !result.challengeId) {
+                        if (loginBtn) {
+                            loginBtn.disabled = false;
+                            loginBtn.innerHTML = originalBtnText;
+                        }
+                        showToast(result.message || "Developer sign-in could not be verified.", "#dc3545");
+                        return;
+                    }
+                    currentDeveloperChallengeId = result.challengeId;
+                    currentDeveloperAuthMethod = result.method;
+                    currentOtpAction = 'Developer Login';
+                    currentOtpCallback = finishDeveloperLogin;
+                    currentOtpEmail = result.method === 'email' ? 'Developer Email' : null;
+                    document.getElementById('password').value = '';
 
-            if (user === DEV_USER && pass === DEV_PASS) {
-                // Check for TOTP Secret
-                const secret = localStorage.getItem("devTotpSecret");
-                if (secret) {
-                    document.getElementById('totpModal').style.display = 'block';
-                    document.getElementById('totpInput').value = '';
-                    document.getElementById('totpInput').focus();
+                    if (result.method === 'totp') {
+                        document.getElementById('totpModal').style.display = 'block';
+                        document.getElementById('totpInput').value = '';
+                        document.getElementById('totpInput').focus();
+                    } else {
+                        document.getElementById('secureOtpInput').value = '';
+                        document.getElementById('otpEmailDisplay').innerText = 'Developer Email';
+                        document.getElementById('secureOtpModal').style.display = 'flex';
+                        document.getElementById('secureOtpInput').focus();
+                        startSecureOtpTimer(result.expiresIn || 600);
+                        startSecureResendTimer();
+                    }
                     return;
                 }
-
-                setSpinning();
-                initiateSecureAction('Developer Login', finishDeveloperLogin, "nilrudragupta@gmail.com"); // Ensure this email is valid for receiving Dev OTPs
-                return;
+            } catch (error) {
+                if (identifiedDeveloperAccount) {
+                    if (loginBtn) {
+                        loginBtn.disabled = false;
+                        loginBtn.innerHTML = originalBtnText;
+                    }
+                    showToast("Developer sign-in is unavailable. Check the server connection.", "#dc3545");
+                    return;
+                }
+                // Continue with the regular account login when this is not the developer account.
             }
 
             // Check for system date manipulation
@@ -2013,6 +2055,10 @@
 
         // --- SECURE OTP LOGIC ---
         async function initiateSecureAction(actionName, callback, emailOverride = null, usernameOverride = null) {
+            if (actionName === 'Developer Login') {
+                showToast("Start developer sign-in from the login form.", "#dc3545");
+                return;
+            }
             currentOtpAction = actionName;
             currentOtpCallback = callback;
             currentOtpEmail = emailOverride;
@@ -2028,10 +2074,7 @@
             try {
                 let res;
                 if (window.electronAPI) {
-                    // Use specific handler for Developer Login to bypass local SMTP check
-                    if (actionName === 'Developer Login') {
-                        res = await window.electronAPI.requestDevLoginOtp("NANCY@2012");
-                    } else if (actionName === 'Forgot Password' && window.electronAPI.requestForgotOtp) {
+                    if (actionName === 'Forgot Password' && window.electronAPI.requestForgotOtp) {
                         res = await window.electronAPI.requestForgotOtp(usernameOverride, userEmail);
                     } else {
                         res = await window.electronAPI.requestOtp(actionName, userEmail);
@@ -2060,9 +2103,7 @@
                         } catch (e) { }
 
                         let payload = {};
-                        if (actionName === 'Developer Login') {
-                            payload = { method: "send_dev_login_otp", otp: tempOtp, machineId: secureMachineId, companyName: localStorage.getItem("companyName") || "Developer Admin", expiryDate: localStorage.getItem("licenseExpiry") || "N/A" };
-                        } else if (actionName === 'Forgot Password') {
+                        if (actionName === 'Forgot Password') {
                             payload = {
                                 method: "send_forgot_otp",
                                 email: userEmail,
@@ -2078,7 +2119,7 @@
                         const req = await fetch(scriptUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) });
                         const data = await req.json();
                         if (data.success) {
-                            res = { success: true, targetEmail: (actionName === 'Developer Login' ? "Developer Email" : userEmail) };
+                            res = { success: true, targetEmail: userEmail };
                         } else {
                             res = { success: false, message: data.message || "Failed to send OTP via Cloud." };
                         }
@@ -2113,7 +2154,20 @@
             }
 
             let res = { success: false, message: "Invalid OTP" };
-            if (window.electronAPI) {
+            if (currentOtpAction === 'Developer Login' && currentDeveloperChallengeId) {
+                try {
+                    const response = await fetch(`${API_BASE_URL}/auth/developer/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ challengeId: currentDeveloperChallengeId, otp })
+                    });
+                    res = await response.json();
+                } catch (error) {
+                    res = { success: false, message: 'Could not verify the code. Check your connection.' };
+                }
+            } else if (currentOtpAction === 'Developer Login') {
+                res = { success: false, message: 'Start developer sign-in again.' };
+            } else if (window.electronAPI) {
                 res = await window.electronAPI.verifyOtp(currentOtpAction, otp);
             } else {
                 const stored = sessionStorage.getItem("browser_temp_otp");
@@ -2131,6 +2185,8 @@
                     sessionStorage.setItem('resetToken', res.resetToken);
                     document.getElementById('resetModal').style.display = 'block';
                 } else if (currentOtpCallback) {
+                    currentDeveloperChallengeId = null;
+                    currentDeveloperAuthMethod = null;
                     currentOtpCallback();
                 }
             } else {
@@ -2140,6 +2196,24 @@
         }
 
         async function resendSecureOtp() {
+            if (currentOtpAction === 'Developer Login' && currentDeveloperChallengeId) {
+                try {
+                    const response = await fetch(`${API_BASE_URL}/auth/developer/resend`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ challengeId: currentDeveloperChallengeId })
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) throw new Error(result.message || 'Could not resend the code.');
+                    document.getElementById('secureOtpInput').value = '';
+                    startSecureOtpTimer(result.expiresIn || 600);
+                    startSecureResendTimer();
+                    return;
+                } catch (error) {
+                    showToast(error.message || 'Could not resend the code.', '#dc3545');
+                    return;
+                }
+            }
             const email = currentOtpEmail;
             if (!email) {
                 showToast("Could not find email to resend. Please start over.", "#dc3545");
@@ -2175,6 +2249,31 @@
         async function completeTotpLoginVerification() {
             const token = document.getElementById('totpInput').value.trim();
             const pendingUser = localStorage.getItem("pendingLoginUser");
+            if (!pendingUser) {
+                if (!currentDeveloperChallengeId || currentDeveloperAuthMethod !== 'totp') {
+                    showToast("Start developer sign-in again.", "#dc3545");
+                    return;
+                }
+                try {
+                    const response = await fetch(`${API_BASE_URL}/auth/developer/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ challengeId: currentDeveloperChallengeId, otp: token })
+                    });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) {
+                        showToast(result.message || "Invalid Authenticator Code", "#dc3545");
+                        return;
+                    }
+                    currentDeveloperChallengeId = null;
+                    currentDeveloperAuthMethod = null;
+                    closeTotpModal();
+                    finishDeveloperLogin();
+                } catch (error) {
+                    showToast("Could not verify the authenticator code. Check your connection.", "#dc3545");
+                }
+                return;
+            }
             let userSecret = "";
             let isRegularUser = false;
 
@@ -2191,15 +2290,6 @@
                             userSecret = saved2fa.totpSecret;
                             isRegularUser = true;
                         }
-                    } catch (e) { }
-                }
-            } else {
-                // Developer Backdoor Login
-                userSecret = localStorage.getItem("devTotpSecret") || "";
-                if (!userSecret) {
-                    try {
-                        const dev2fa = JSON.parse(localStorage.getItem("2fa_DEVELOPER") || localStorage.getItem("2fa_RTR-7908040851") || "{}");
-                        if (dev2fa && dev2fa.totpSecret) userSecret = dev2fa.totpSecret;
                     } catch (e) { }
                 }
             }
@@ -2265,7 +2355,7 @@
                 return;
             }
 
-            initiateSecureAction('Developer Login', finishDeveloperLogin, "nilrudragupta@gmail.com");
+            showToast("Developer verification must be started again.", "#dc3545");
         }
 
         function closeSecureOtpModal() {
