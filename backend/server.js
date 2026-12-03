@@ -537,9 +537,29 @@ customPageSchema.index({ pageId: 1, createdBy: 1 }, { unique: true });
 const CustomPage = mongoose.model('CustomPage', customPageSchema);
 
 // --- General App Settings Routes ---
+const USER_BANK_DETAIL_FIELDS = ['invoiceBankDetails', 'invoiceBankDetailsRichHtml', 'invoiceQrCode'];
+
+function bankDetailsOwnerKey(username) {
+    const normalized = String(username || 'System').trim().toLowerCase();
+    return crypto.createHash('sha256').update(normalized).digest('hex');
+}
+
 function maskGoogleScriptSettings(data, req) {
     const proxyUrl = `${req.protocol}://${req.get('host')}/api/google-script`;
-    return { ...(data || {}), cloudBackupUrl: proxyUrl, updateServerUrl: proxyUrl, googleScriptUrl: proxyUrl };
+    const visibleData = { ...(data || {}) };
+    const bankDetailsByUser = visibleData.bankDetailsByUser;
+    delete visibleData.bankDetailsByUser;
+    USER_BANK_DETAIL_FIELDS.forEach(field => delete visibleData[field]);
+
+    const username = String(req.query.user || '').trim();
+    const userBankDetails = username && bankDetailsByUser && bankDetailsByUser[bankDetailsOwnerKey(username)];
+    if (userBankDetails && typeof userBankDetails === 'object') {
+        USER_BANK_DETAIL_FIELDS.forEach(field => {
+            if (typeof userBankDetails[field] === 'string') visibleData[field] = userBankDetails[field];
+        });
+    }
+
+    return { ...visibleData, cloudBackupUrl: proxyUrl, updateServerUrl: proxyUrl, googleScriptUrl: proxyUrl };
 }
 
 app.get('/api/settings', async (req, res) => {
@@ -554,7 +574,23 @@ app.get('/api/settings', async (req, res) => {
 app.post('/api/settings', async (req, res) => {
     try {
         const current = await Setting.findOne({ id: 'global_settings' });
-        const mergedData = { ...(current ? current.data : {}), ...req.body };
+        const body = { ...(req.body || {}) };
+        const bankFieldsProvided = USER_BANK_DETAIL_FIELDS.some(field => Object.prototype.hasOwnProperty.call(body, field));
+        const bankDetailsByUser = { ...((current && current.data && current.data.bankDetailsByUser) || {}) };
+        delete body.bankDetailsByUser;
+        const userBankDetails = { ...(bankDetailsByUser[bankDetailsOwnerKey(req.query.user)] || {}) };
+        USER_BANK_DETAIL_FIELDS.forEach(field => {
+            if (Object.prototype.hasOwnProperty.call(body, field)) {
+                userBankDetails[field] = String(body[field] ?? '');
+                delete body[field];
+            }
+        });
+
+        const mergedData = { ...(current ? current.data : {}), ...body };
+        if (bankFieldsProvided) {
+            bankDetailsByUser[bankDetailsOwnerKey(req.query.user)] = userBankDetails;
+            mergedData.bankDetailsByUser = bankDetailsByUser;
+        }
         const updated = await Setting.findOneAndUpdate(
             { id: 'global_settings' },
             { data: mergedData },
