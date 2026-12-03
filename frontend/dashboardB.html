@@ -7277,27 +7277,30 @@
             }
             initiateSecureAction('Bank Details', async () => {
                 const editor = document.getElementById('bankDetailsInput');
-                let savedHtml = localStorage.getItem('invoiceBankDetailsRichHtml');
+                let savedHtml = apiClient.getUserSetting('invoiceBankDetailsRichHtml');
                 if (typeof apiClient !== 'undefined' && apiClient.getSettings) {
                     try {
                         const settings = await apiClient.getSettings();
                         if (settings && typeof settings.invoiceBankDetails === 'string') {
-                            localStorage.setItem('invoiceBankDetails', settings.invoiceBankDetails);
+                            apiClient.setUserSetting('invoiceBankDetails', settings.invoiceBankDetails);
                         }
                         if (settings && typeof settings.invoiceBankDetailsRichHtml === 'string') {
                             savedHtml = settings.invoiceBankDetailsRichHtml;
-                            localStorage.setItem('invoiceBankDetailsRichHtml', savedHtml);
+                            apiClient.setUserSetting('invoiceBankDetailsRichHtml', savedHtml);
                         } else if (settings && typeof settings.invoiceBankDetails === 'string') {
                             savedHtml = '';
-                            localStorage.removeItem('invoiceBankDetailsRichHtml');
+                            apiClient.removeUserSetting('invoiceBankDetailsRichHtml');
+                        }
+                        if (settings && typeof settings.invoiceQrCode === 'string') {
+                            apiClient.setUserSetting('invoiceQrCode', settings.invoiceQrCode);
                         }
                     } catch (error) {
-                        console.warn('Failed to load shared bank details:', error);
+                        console.warn('Failed to load this account’s bank details:', error);
                     }
                 }
                 if (savedHtml) editor.innerHTML = sanitizeBankDetailsHtml(savedHtml);
-                else editor.textContent = localStorage.getItem('invoiceBankDetails') || '';
-                const savedQr = localStorage.getItem("invoiceQrCode");
+                else editor.textContent = apiClient.getUserSetting('invoiceBankDetails') || '';
+                const savedQr = apiClient.getUserSetting('invoiceQrCode');
                 showQrPreview(savedQr);
                 document.getElementById('bankDetailsModal').style.display = 'flex';
             });
@@ -7307,13 +7310,14 @@
             const editor = document.getElementById('bankDetailsInput');
             const richHtml = sanitizeBankDetailsHtml(editor.innerHTML);
             const plainText = editor.innerText.replace(/\u00a0/g, ' ').trim();
-            localStorage.setItem('invoiceBankDetails', plainText);
-            localStorage.setItem('invoiceBankDetailsRichHtml', richHtml);
+            apiClient.setUserSetting('invoiceBankDetails', plainText);
+            apiClient.setUserSetting('invoiceBankDetailsRichHtml', richHtml);
             if (typeof apiClient !== 'undefined' && apiClient.saveSettings) {
                 try {
                     const result = await apiClient.saveSettings({
                         invoiceBankDetails: plainText,
-                        invoiceBankDetailsRichHtml: richHtml
+                        invoiceBankDetailsRichHtml: richHtml,
+                        invoiceQrCode: apiClient.getUserSetting('invoiceQrCode') || ''
                     });
                     if (!result || result.success !== true) {
                         alert('Bank details saved on this device, but remote sync failed.');
@@ -7338,9 +7342,9 @@
             const reader = new FileReader();
             reader.onload = function (e) {
                 const base64 = e.target.result;
-                localStorage.setItem("invoiceQrCode", base64);
+                apiClient.setUserSetting("invoiceQrCode", base64);
                 showQrPreview(base64);
-                alert("QR Code saved!");
+                alert("QR Code added. Click Save Details to sync it to this account.");
             };
             reader.readAsDataURL(file);
         }
@@ -7356,10 +7360,17 @@
             }
         }
 
-        function removeQrCode() {
-            localStorage.removeItem("invoiceQrCode");
+        async function removeQrCode() {
+            apiClient.removeUserSetting("invoiceQrCode");
             document.getElementById('qrCodeInput').value = "";
             showQrPreview(null);
+            if (apiClient.saveSettings) {
+                const result = await apiClient.saveSettings({ invoiceQrCode: '' });
+                if (!result || result.success !== true) {
+                    alert("QR Code removed on this device, but account sync failed.");
+                    return;
+                }
+            }
             alert("QR Code removed");
         }
 

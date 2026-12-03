@@ -10,6 +10,17 @@ const API_BASE_URL = localStorage.getItem('backendApiUrl') || (isLocal
 
 const apiClient = {
     // --- Helper for Multi-Tenant Auth ---
+    _userSettingStorageKey: (key) => {
+        const username = String(localStorage.getItem('currentUser') || 'System').trim().toLowerCase();
+        return `${key}__user_${encodeURIComponent(username)}`;
+    },
+
+    getUserSetting: (key) => localStorage.getItem(apiClient._userSettingStorageKey(key)),
+
+    setUserSetting: (key, value) => localStorage.setItem(apiClient._userSettingStorageKey(key), String(value ?? '')),
+
+    removeUserSetting: (key) => localStorage.removeItem(apiClient._userSettingStorageKey(key)),
+
     _getAuthQuery: () => {
         const currentUser = localStorage.getItem('currentUser') || 'System';
         let userRole = 'User';
