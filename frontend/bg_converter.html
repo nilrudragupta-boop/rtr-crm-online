@@ -68,7 +68,7 @@
                 </div>
                 <div>
                     <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">CleanPrint Receipt & Text Converter</h1>
-                    <p class="text-xs text-slate-500 hidden sm:block">Convert dark or colored backgrounds to pure white (#FFFFFF) with crisp black text</p>
+                    <p class="text-xs text-slate-500 hidden sm:block">Convert dark or colored backgrounds to pure white (#FFFFFF) with crisp black text &amp; intact logos</p>
                 </div>
             </div>
 
@@ -211,8 +211,25 @@
                         </div>
                     </div>
 
-                    <!-- Toggle: Pure Black Text & White BG Enforcement -->
-                    <div class="pt-1">
+                    <!-- Logo Color Sensitivity Slider -->
+                    <div id="logo-sensitivity-group">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <label for="slider-color-sensitivity" class="text-xs font-medium text-slate-700">Logo Color Preservation</label>
+                            <span id="val-color-sensitivity" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">28</span>
+                        </div>
+                        <input id="slider-color-sensitivity" type="range" min="10" max="120" value="28" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                        <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+                            <span>Keep Subtle Colors</span>
+                            <span>Only Vivid Logos</span>
+                        </div>
+                    </div>
+
+                    <!-- Checkboxes -->
+                    <div class="pt-1 space-y-2.5">
+                        <label class="flex items-center space-x-3 cursor-pointer select-none">
+                            <input id="chk-keep-logos" type="checkbox" checked class="w-4 h-4 text-indigo-600 bg-slate-100 border-slate-300 rounded focus:ring-indigo-500">
+                            <span class="text-xs font-medium text-slate-700">Keep original logo &amp; icon colors intact</span>
+                        </label>
                         <label class="flex items-center space-x-3 cursor-pointer select-none">
                             <input id="chk-pure-bw" type="checkbox" checked class="w-4 h-4 text-indigo-600 bg-slate-100 border-slate-300 rounded focus:ring-indigo-500">
                             <span class="text-xs font-medium text-slate-700">Snap dark text directly to pure black (#000000)</span>
@@ -287,7 +304,8 @@
         /**
          * CleanPrint Receipt & Text Converter
          * Client-side image pixel processor that detects dark/colored backgrounds
-         * and converts them to pure #FFFFFF white while mapping text to crisp #000000 black.
+         * and converts them to pure #FFFFFF white while mapping text to crisp #000000 black
+         * and keeping colored logos/badges intact.
          */
 
         // DOM Elements
@@ -310,11 +328,15 @@
         const sliderThreshold = document.getElementById('slider-threshold');
         const sliderContrast = document.getElementById('slider-contrast');
         const sliderBrightness = document.getElementById('slider-brightness');
+        const sliderColorSensitivity = document.getElementById('slider-color-sensitivity');
+        const logoSensitivityGroup = document.getElementById('logo-sensitivity-group');
+        const chkKeepLogos = document.getElementById('chk-keep-logos');
         const chkPureBW = document.getElementById('chk-pure-bw');
 
         const valThreshold = document.getElementById('val-threshold');
         const valContrast = document.getElementById('val-contrast');
         const valBrightness = document.getElementById('val-brightness');
+        const valColorSensitivity = document.getElementById('val-color-sensitivity');
 
         // Buttons
         const btnUploadNew = document.getElementById('btn-upload-new');
@@ -424,7 +446,7 @@
                     uploadZone.classList.add('hidden');
                     workspace.classList.remove('hidden');
                     headerActions.classList.remove('hidden');
-                    showToast('Image loaded and converted to pure white background!');
+                    showToast('Image loaded with pure white background & original logo colors!');
                 };
                 img.src = event.target.result;
             };
@@ -450,7 +472,7 @@
         }
 
         /**
-         * Analyzes border & overall pixel luminance to determine if the background is dark or light/colored
+         * Analyzes overall pixel luminance to determine if the background is dark or light/colored
          */
         function analyzeBackgroundPolarity() {
             if (!originalImageData) return;
@@ -461,13 +483,11 @@
             let totalLum = 0;
             let sampleCount = 0;
 
-            // Sample pixels across the image with extra weight on outer margins (background)
             const step = Math.max(1, Math.floor((w * h) / 25000));
             for (let i = 0; i < data.length; i += 4 * step) {
                 const r = data[i];
                 const g = data[i + 1];
                 const b = data[i + 2];
-                // Perceptual luminance
                 const lum = 0.299 * r + 0.587 * g + 0.114 * b;
                 totalLum += lum;
                 sampleCount++;
@@ -492,32 +512,47 @@
             const mode = modeSelect.value;
 
             if (mode === 'auto') {
-                modeHint.textContent = 'Automatically detects dark or colored backgrounds and cleanly maps them to #FFFFFF while sharpening text to #000000.';
+                modeHint.textContent = 'Automatically detects dark or colored backgrounds and maps them to #FFFFFF while sharpening text to #000000 and keeping logo colors intact.';
                 sliderThreshold.value = isDetectedDark ? 195 : 210;
                 sliderContrast.value = 45;
                 sliderBrightness.value = 15;
+                sliderColorSensitivity.value = 28;
+                chkKeepLogos.checked = true;
                 chkPureBW.checked = true;
             } else if (mode === 'force-invert') {
-                modeHint.textContent = 'Forces dark/black backgrounds to invert into pure white (#FFFFFF) and light text into deep black (#000000).';
+                modeHint.textContent = 'Forces dark/black backgrounds to invert into pure white (#FFFFFF) and light text into deep black (#000000) while preserving colored logos.';
                 sliderThreshold.value = 195;
                 sliderContrast.value = 50;
                 sliderBrightness.value = 15;
+                sliderColorSensitivity.value = 28;
+                chkKeepLogos.checked = true;
                 chkPureBW.checked = true;
             } else if (mode === 'threshold') {
-                modeHint.textContent = 'Strict 1-bit high-contrast document scan mode: every pixel becomes either pure #FFFFFF or pure #000000.';
+                modeHint.textContent = 'Strict 1-bit high-contrast document scan mode: converts everything to pure #FFFFFF or pure #000000.';
                 sliderThreshold.value = 165;
                 sliderContrast.value = 80;
                 sliderBrightness.value = 10;
+                chkKeepLogos.checked = false;
                 chkPureBW.checked = true;
             } else if (mode === 'grayscale') {
                 modeHint.textContent = 'Cleans colored or off-white backgrounds (like yellow/gray receipts) to pure white while preserving smooth grayscale text.';
                 sliderThreshold.value = 200;
                 sliderContrast.value = 40;
                 sliderBrightness.value = 20;
+                chkKeepLogos.checked = false;
                 chkPureBW.checked = false;
             }
 
+            toggleLogoSliderVisibility();
             updateSliderLabels();
+        }
+
+        function toggleLogoSliderVisibility() {
+            if (chkKeepLogos.checked) {
+                logoSensitivityGroup.classList.remove('opacity-40', 'pointer-events-none');
+            } else {
+                logoSensitivityGroup.classList.add('opacity-40', 'pointer-events-none');
+            }
         }
 
         function updateSliderLabels() {
@@ -526,11 +561,13 @@
             valContrast.textContent = c > 0 ? `+${c}` : `${c}`;
             const b = parseInt(sliderBrightness.value, 10);
             valBrightness.textContent = b > 0 ? `+${b}` : `${b}`;
+            valColorSensitivity.textContent = sliderColorSensitivity.value;
         }
 
         /**
          * Core Pixel Processing Algorithm
          * Converts dark or colored backgrounds to #FFFFFF and text to #000000
+         * while preserving chromatic logo/badge colors intact.
          */
         function processImage() {
             if (!originalImageData) return;
@@ -545,6 +582,8 @@
             const whiteThreshold = parseInt(sliderThreshold.value, 10);
             const contrastVal = parseInt(sliderContrast.value, 10);
             const brightnessVal = parseInt(sliderBrightness.value, 10);
+            const colorCutoff = parseInt(sliderColorSensitivity.value, 10);
+            const keepLogos = chkKeepLogos.checked;
             const snapPureBlack = chkPureBW.checked;
 
             // Determine whether we should invert luminance
@@ -565,52 +604,81 @@
                 // Step 1: Convert RGB to perceptual grayscale luminance (0..255)
                 let lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-                // Step 2: If dark mode or force invert, invert luminance so dark BG becomes light
-                if (shouldInvert) {
-                    lum = 255 - lum;
-                }
+                // Step 2: Calculate converted grayscale value for background/text
+                let procLum = shouldInvert ? (255 - lum) : lum;
+                procLum = procLum + brightnessVal;
+                procLum = contrastFactor * (procLum - 128) + 128;
+                procLum = procLum < 0 ? 0 : (procLum > 255 ? 255 : procLum);
 
-                // Step 3: Apply brightness lift
-                lum = lum + brightnessVal;
-
-                // Step 4: Apply contrast around midpoint (128)
-                lum = contrastFactor * (lum - 128) + 128;
-
-                // Clamp 0..255
-                lum = lum < 0 ? 0 : (lum > 255 ? 255 : lum);
-
-                // Step 5: Map background to Pure White (#FFFFFF) and Text to Crisp Black (#000000)
-                let finalVal;
+                let finalGray;
                 if (mode === 'threshold') {
-                    // Strict binary threshold
-                    finalVal = lum >= whiteThreshold ? 255 : 0;
+                    finalGray = procLum >= whiteThreshold ? 255 : 0;
                 } else {
-                    if (lum >= whiteThreshold) {
-                        // Force any background shade above threshold to pure #FFFFFF
-                        finalVal = 255;
-                    } else if (snapPureBlack && lum <= blackCutoff) {
-                        // Force dark text pixels to pure #000000 for maximum readability
-                        finalVal = 0;
+                    if (procLum >= whiteThreshold) {
+                        finalGray = 255;
+                    } else if (snapPureBlack && procLum <= blackCutoff) {
+                        finalGray = 0;
                     } else {
-                        // Smooth anti-aliased transition for crisp font edges
-                        // Stretch remaining range [blackCutoff .. whiteThreshold] across [0 .. 255]
                         const lowBound = snapPureBlack ? blackCutoff : 0;
                         const span = Math.max(1, whiteThreshold - lowBound);
-                        finalVal = Math.round(((lum - lowBound) / span) * 255);
-                        finalVal = finalVal < 0 ? 0 : (finalVal > 255 ? 255 : finalVal);
+                        finalGray = Math.round(((procLum - lowBound) / span) * 255);
+                        finalGray = finalGray < 0 ? 0 : (finalGray > 255 ? 255 : finalGray);
                     }
                 }
 
-                // Handle transparent pixels by compositing onto pure white
-                if (a < 255) {
-                    const alphaNorm = a / 255;
-                    finalVal = Math.round(finalVal * alphaNorm + 255 * (1 - alphaNorm));
+                // Step 3: Check if pixel belongs to a colored logo/icon/badge
+                let outR = finalGray;
+                let outG = finalGray;
+                let outB = finalGray;
+
+                if (keepLogos) {
+                    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                    const chroma = maxC - minC; // 0..255 color vividness
+                    const saturation = maxC > 0 ? (chroma / maxC) : 0; // 0..1 relative saturation
+
+                    // Detect genuine color (avoiding dark-mode JPEG compression artifacts on near-black pixels)
+                    if (chroma >= colorCutoff && maxC > 35 && saturation > 0.16) {
+                        // Smooth anti-aliasing ramp over a 16-unit chroma transition band
+                        const blend = Math.min(1, (chroma - colorCutoff) / 16);
+
+                        // On dark backgrounds, anti-aliased outer edges of colored icons mix with black.
+                        // Un-premultiply/lift dark border pixels toward white so logos sit cleanly on #FFFFFF.
+                        let cleanR = r;
+                        let cleanG = g;
+                        let cleanB = b;
+
+                        if (shouldInvert && maxC < 140 && saturation > 0.35) {
+                            // Purely dark-blended edge pixel of a saturated logo: blend original hue onto white
+                            const edgeAlpha = Math.min(1, maxC / 140);
+                            const boost = 1 / Math.max(0.25, edgeAlpha);
+                            const pureR = Math.min(255, r * boost);
+                            const pureG = Math.min(255, g * boost);
+                            const pureB = Math.min(255, b * boost);
+
+                            cleanR = pureR * edgeAlpha + 255 * (1 - edgeAlpha);
+                            cleanG = pureG * edgeAlpha + 255 * (1 - edgeAlpha);
+                            cleanB = pureB * edgeAlpha + 255 * (1 - edgeAlpha);
+                        }
+
+                        outR = Math.round(cleanR * blend + finalGray * (1 - blend));
+                        outG = Math.round(cleanG * blend + finalGray * (1 - blend));
+                        outB = Math.round(cleanB * blend + finalGray * (1 - blend));
+                    }
                 }
 
-                dst[i] = finalVal;     // R
-                dst[i + 1] = finalVal; // G
-                dst[i + 2] = finalVal; // B
-                dst[i + 3] = 255;      // Opaque alpha
+                // Step 4: Composite transparent pixels onto pure white
+                if (a < 255) {
+                    const alphaNorm = a / 255;
+                    outR = Math.round(outR * alphaNorm + 255 * (1 - alphaNorm));
+                    outG = Math.round(outG * alphaNorm + 255 * (1 - alphaNorm));
+                    outB = Math.round(outB * alphaNorm + 255 * (1 - alphaNorm));
+                }
+
+                dst[i] = outR;
+                dst[i + 1] = outG;
+                dst[i + 2] = outB;
+                dst[i + 3] = 255;
             }
 
             procCtx.putImageData(output, 0, 0);
@@ -622,11 +690,16 @@
             processImage();
         });
 
-        [sliderThreshold, sliderContrast, sliderBrightness].forEach(slider => {
+        [sliderThreshold, sliderContrast, sliderBrightness, sliderColorSensitivity].forEach(slider => {
             slider.addEventListener('input', () => {
                 updateSliderLabels();
                 processImage();
             });
+        });
+
+        chkKeepLogos.addEventListener('change', () => {
+            toggleLogoSliderVisibility();
+            processImage();
         });
 
         chkPureBW.addEventListener('change', () => {
@@ -712,7 +785,6 @@
         // Print Functionality
         function printProcessedImage() {
             if (!sourceImage) return;
-            // Ensure processed card is visible before printing
             const wasHidden = cardProcessed.classList.contains('hidden');
             if (wasHidden) cardProcessed.classList.remove('hidden');
             window.print();
